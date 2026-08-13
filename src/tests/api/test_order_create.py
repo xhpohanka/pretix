@@ -2229,6 +2229,26 @@ def test_order_create_require_seat(token_client, organizer, event, item, quota, 
 
 
 @pytest.mark.django_db
+def test_order_create_no_seat_required_when_seating_choice_off(token_client, organizer, event, item, quota, seat, question):
+    # Same relaxation cart validation and order placement already apply (see
+    # CartManager._is_seated() / OrderChangeManager.add_position()) - a seated product only
+    # needs an explicit seat up front when customers are actually choosing their own; in
+    # manual/staff-assignment mode, a bare, seatless position is valid too.
+    event.settings.seating_choice = False
+    res = copy.deepcopy(ORDER_CREATE_PAYLOAD)
+    res['positions'][0]['item'] = item.pk
+    res['positions'][0]['answers'][0]['question'] = question.pk
+    resp = token_client.post(
+        '/api/v1/organizers/{}/events/{}/orders/'.format(
+            organizer.slug, event.slug
+        ), format='json', data=res
+    )
+    assert resp.status_code == 201
+    with scopes_disabled():
+        assert resp.data['positions'][0]['seat'] is None
+
+
+@pytest.mark.django_db
 def test_order_create_unseated(token_client, organizer, event, item, quota, seat, question):
     with scopes_disabled():
         item2 = event.items.create(name="Budget Ticket", default_price=23)

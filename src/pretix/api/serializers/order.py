@@ -74,7 +74,7 @@ from pretix.base.services.quotas import QuotaAvailability
 from pretix.base.settings import (
     COUNTRIES_WITH_STATE_IN_ADDRESS, ROUNDING_MODES,
 )
-from pretix.base.signals import register_ticket_outputs
+from pretix.base.signals import register_ticket_outputs, resolve_seating_choice
 from pretix.helpers.countries import CachedCountries
 from pretix.multidomain.urlreverse import eventreverse_absolute
 
@@ -1500,7 +1500,12 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                     sales_channel_id = validated_data['sales_channel'].identifier
                     if (seat_usage[seat] > 0 and not seat.is_available(sales_channel=sales_channel_id)) or seat_usage[seat] > 1:
                         errs[i]['seat'] = [gettext_lazy('The selected seat "{seat}" is not available.').format(seat=seat.name)]
-            elif seated:
+            elif seated and resolve_seating_choice(self.context['event'], pos_data.get('subevent')):
+                # No seat required at all when seat choice is off for this (sub)event
+                # (staff/manual assignment, resolved the same way cart validation and order
+                # placement already do it - see CartManager._is_seated() and
+                # OrderChangeManager.add_position()) - only a customer picking their own
+                # seat needs to actually supply one up front.
                 errs[i]['seat'] = ['The specified product requires to choose a seat.']
 
             requested_valid_from = pos_data.pop('requested_valid_from', None)
