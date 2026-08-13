@@ -127,6 +127,15 @@ class OrderError(Exception):
         super().__init__(msg)
 
 
+class SeatRequiredError(OrderError):
+    """
+    Raised specifically for add_position()'s "this (sub)event needs a seat
+    choice" case, distinct from other OrderErrors, so API callers can detect
+    it without matching on the (locale-dependent) message text.
+    """
+    pass
+
+
 error_messages = {
     'positions_removed': gettext_lazy(
         'Some products can no longer be purchased and have been removed from your cart for the following reason: %s'
@@ -1916,7 +1925,7 @@ class OrderChangeManager:
 
         seated = item.seat_category_mappings.filter(subevent=subevent).exists()
         if seated and not seat and resolve_seating_choice(self.event, subevent):
-            raise OrderError(self.error_messages['seat_required'])
+            raise SeatRequiredError(self.error_messages['seat_required'])
         elif not seated and seat:
             raise OrderError(self.error_messages['seat_forbidden'])
         if seat and subevent and seat.subevent_id != subevent.pk:

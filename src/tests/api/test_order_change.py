@@ -2012,7 +2012,11 @@ def test_position_add_seat_required(token_client, organizer, event, order, quota
         ), format='json', data=payload
     )
     assert resp.status_code == 400
-    assert 'seat' in str(resp.data)
+    # Structured under the 'seat' key specifically (not just a flat message
+    # string) - API clients rely on this to detect "needs a seat" without
+    # matching on message text, which is locale-dependent.
+    assert 'seat' in resp.data
+    assert isinstance(resp.data['seat'], list)
 
 
 @pytest.mark.django_db
@@ -2337,6 +2341,25 @@ def test_order_change_create_position(token_client, organizer, event, order, quo
         assert op.item == item
         assert op.price == item.default_price
         assert op.positionid == 3
+
+
+@pytest.mark.django_db
+def test_order_change_create_position_seat_required(token_client, organizer, event, order, quota, item, seat):
+    payload = {
+        'create_positions': [
+            {
+                'item': item.pk,
+            },
+        ]
+    }
+    resp = token_client.post(
+        '/api/v1/organizers/{}/events/{}/orders/{}/change/'.format(
+            organizer.slug, event.slug, order.code,
+        ), format='json', data=payload
+    )
+    assert resp.status_code == 400
+    assert 'seat' in resp.data
+    assert isinstance(resp.data['seat'], list)
 
 
 @pytest.mark.django_db

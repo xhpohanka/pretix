@@ -33,7 +33,9 @@ from pretix.api.serializers.order import (
     OrderFeeCreateSerializer, OrderPositionCreateSerializer,
 )
 from pretix.base.models import ItemVariation, Order, OrderFee, OrderPosition
-from pretix.base.services.orders import OrderChangeManager, OrderError
+from pretix.base.services.orders import (
+    OrderChangeManager, OrderError, SeatRequiredError,
+)
 from pretix.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 
 logger = logging.getLogger(__name__)
@@ -101,6 +103,11 @@ class OrderPositionCreateForExistingOrderSerializer(OrderPositionCreateSerialize
                 return new_position.position
             else:
                 return OrderPosition()  # fake to appease DRF
+        except SeatRequiredError as e:
+            # Structured, locale-independent shape (vs. the plain OrderError
+            # case below) so API clients can detect "needs a seat" without
+            # matching on message text.
+            raise ValidationError({'seat': [str(e)]})
         except OrderError as e:
             raise ValidationError(str(e))
 
