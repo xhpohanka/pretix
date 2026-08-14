@@ -74,6 +74,7 @@ from pretix.base.models.items import (
 )
 from pretix.base.services.placeholders import PlaceholderContext
 from pretix.base.services.quotas import QuotaAvailability
+from pretix.base.signals import resolve_seating_choice
 from pretix.base.timemachine import time_machine_now
 from pretix.helpers.compat import date_fromisocalendar
 from pretix.helpers.formats.en.formats import (
@@ -124,7 +125,7 @@ def get_grouped_items(event, *, channel: SalesChannel, subevent=None, voucher=No
             subevent=subevent
         )
     )
-    if not event.settings.seating_choice:
+    if not resolve_seating_choice(event, subevent):
         requires_seat = Value(0, output_field=IntegerField())
 
     variation_q = (

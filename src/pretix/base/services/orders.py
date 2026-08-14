@@ -50,8 +50,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
-    Count, Exists, F, IntegerField, Max, Min, OuterRef, Q, QuerySet, Sum,
-    Value,
+    Count, Exists, F, Max, Min, OuterRef, Q, QuerySet, Sum,
 )
 from django.db.models.functions import Coalesce, Greatest
 from django.db.transaction import get_connection
@@ -103,7 +102,7 @@ from pretix.base.signals import (
     order_approved, order_canceled, order_changed, order_denied, order_expired,
     order_expiry_changed, order_fee_calculation, order_paid, order_placed,
     order_reactivated, order_split, order_valid_if_pending, periodic_task,
-    validate_order,
+    resolve_seating_choice, validate_order,
 )
 from pretix.base.timemachine import time_machine_now, time_machine_now_assigned
 from pretix.celery_app import app
@@ -1184,8 +1183,10 @@ def _perform_order(event: Event, payment_requests: List[dict], position_ids: Lis
             & (Q(subevent=OuterRef('subevent')) if event.has_subevents else Q(subevent__isnull=True))
         )
     )
-    if not event.settings.seating_choice:
-        requires_seat = Value(0, output_field=IntegerField())
+    # Whether choice is actually enabled (event-wide setting + any per-subevent
+    # override) is resolved per-position below, once positions are fetched and we
+    # know each one's actual subevent - a single order can span several subevents,
+    # each with a potentially different resolution.
     positions = CartPosition.objects.annotate(
         requires_seat=requires_seat
     ).filter(
@@ -1231,6 +1232,19 @@ def _perform_order(event: Event, payment_requests: List[dict], position_ids: Lis
         positions = list(
             positions.select_related('item', 'variation', 'subevent', 'seat', 'addon_to').prefetch_related('addons')
         )
+        # requires_seat above only reflects whether a SeatCategoryMapping exists -
+        # resolve_seating_choice() (event-wide setting + any per-subevent override)
+        # decides whether that actually matters for this position's subevent, same
+        # as in CartManager._is_seated(). A position added while choice was off for
+        # its subevent must not get rejected as seatless-but-seat-required here.
+        _seat_choice_cache = {}
+        for p in positions:
+            if not p.requires_seat:
+                continue
+            if p.subevent_id not in _seat_choice_cache:
+                _seat_choice_cache[p.subevent_id] = resolve_seating_choice(event, p.subevent)
+            if not _seat_choice_cache[p.subevent_id]:
+                p.requires_seat = False
         positions.sort(key=lambda c: c.sort_key)
         if len(positions) == 0:
             raise OrderError(error_messages['empty'])
@@ -1901,7 +1915,7 @@ class OrderChangeManager:
             raise OrderError(self.error_messages['subevent_required'])
 
         seated = item.seat_category_mappings.filter(subevent=subevent).exists()
-        if seated and not seat and self.event.settings.seating_choice:
+        if seated and not seat and resolve_seating_choice(self.event, subevent):
             raise OrderError(self.error_messages['seat_required'])
         elif not seated and seat:
             raise OrderError(self.error_messages['seat_forbidden'])

@@ -52,11 +52,12 @@ from tests.base import SoupTest
 from tests.testdummy.signals import FoobarSalesChannel
 
 from pretix.base.models import (
-    Event, Item, ItemCategory, ItemVariation, Order, Organizer, Quota, Team,
-    User, WaitingListEntry,
+    Event, Item, ItemCategory, ItemVariation, Order, Organizer, Quota,
+    SeatingPlan, Team, User, WaitingListEntry,
 )
 from pretix.base.models.items import SubEventItem, SubEventItemVariation
 from pretix.base.reldate import RelativeDate, RelativeDateWrapper
+from pretix.base.signals import seating_choice_for_subevent
 from pretix.testutils.sessions import get_cart_session_key
 
 
@@ -792,6 +793,57 @@ class ItemDisplayTest(EventTestMixin, SoupTest):
         self.assertIn("Early-bird", doc.select("section:nth-of-type(1) div:nth-of-type(1)")[0].text)
         self.assertIn("10.27", doc.select("section:nth-of-type(1) div.price")[0].text)
         self.assertIn("plus taxes", doc.select("section:nth-of-type(1) div.price")[0].text)
+
+
+class SeatedItemDisplayTest(EventTestMixin, SoupTest):
+    # get_grouped_items() excludes an item mapped to seats from the normal quantity
+    # list whenever seat choice is resolved as enabled (event-wide setting, further
+    # overridden in either direction by the seating_choice_for_subevent signal) - so
+    # a plugin narrowing choice off for one (sub)event needs the item to reappear
+    # there instead of vanishing from the shop entirely, and conversely a plugin
+    # widening it on needs the item to disappear from the quantity list even if the
+    # event-wide setting is off.
+    @scopes_disabled()
+    def setUp(self):
+        super().setUp()
+        self.event.settings.seating_choice = True
+        q = Quota.objects.create(event=self.event, name='Quota', size=2)
+        self.item = Item.objects.create(event=self.event, name='Ticket', default_price=12, active=True)
+        q.items.add(self.item)
+        plan = SeatingPlan.objects.create(name="Plan", organizer=self.orga, layout="{}")
+        self.event.seating_plan = plan
+        self.event.save()
+        self.event.seat_category_mappings.create(layout_category='Stalls', product=self.item)
+
+    def test_seated_item_excluded_from_quantity_list_by_default(self):
+        html = self.client.get('/%s/%s/' % (self.orga.slug, self.event.slug)).rendered_content
+        self.assertNotIn('name="item_%d"' % self.item.id, html)
+
+    def test_seated_item_reappears_in_quantity_list_if_narrowed_by_signal(self):
+        def receiver(sender, subevent, **kwargs):
+            return False
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            html = self.client.get('/%s/%s/' % (self.orga.slug, self.event.slug)).rendered_content
+            self.assertIn('name="item_%d"' % self.item.id, html)
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    def test_seated_item_excluded_from_quantity_list_if_widened_by_signal(self):
+        self.event.settings.seating_choice = False
+
+        def receiver(sender, subevent, **kwargs):
+            return True
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            html = self.client.get('/%s/%s/' % (self.orga.slug, self.event.slug)).rendered_content
+            self.assertNotIn('name="item_%d"' % self.item.id, html)
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
 
 
 class VoucherRedeemItemDisplayTest(EventTestMixin, SoupTest):

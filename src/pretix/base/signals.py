@@ -542,6 +542,35 @@ As with all event-plugin signals, the ``sender`` keyword argument will contain t
 """
 
 
+seating_choice_for_subevent = EventPluginSignal()
+"""
+This signal is sent out to determine whether customers can choose their own seat for a
+specific (sub)event. Receivers should return ``None`` to defer to the general
+``seating_choice`` event setting, or an explicit ``True``/``False`` to fully decide seat
+choice for this (sub)event, overriding the event-wide setting in either direction. If
+multiple receivers disagree, ``False`` takes precedence over ``True``. Use
+:func:`resolve_seating_choice` rather than reimplementing this resolution logic.
+
+As with all event-plugin signals, the ``sender`` keyword argument will contain the
+event. Additionally, a ``subevent`` keyword argument will contain the ``SubEvent``, or
+``None`` if the event has no subevents.
+"""
+
+
+def resolve_seating_choice(event, subevent):
+    """
+    Resolves whether seat choice should be offered for a specific (sub)event, combining
+    ``event.settings.seating_choice`` with any opinion from the ``seating_choice_for_
+    subevent`` signal as documented there. Used by every core call site that needs to
+    know this (cart validation, item listing, order placement) so the resolution logic
+    only lives in one place.
+    """
+    responses = [r for recv, r in seating_choice_for_subevent.send(event, subevent=subevent) if r is not None]
+    if responses:
+        return False not in responses
+    return event.settings.seating_choice
+
+
 register_payment_providers = EventPluginSignal()
 """
 This signal is sent out to get all known payment providers. Receivers should return a

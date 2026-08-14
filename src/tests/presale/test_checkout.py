@@ -53,6 +53,7 @@ from pretix.base.models.items import (
 from pretix.base.services.cart import CartManager
 from pretix.base.services.orders import OrderError, _perform_order
 from pretix.base.services.tax import VATIDFinalError, VATIDTemporaryError
+from pretix.base.signals import seating_choice_for_subevent
 from pretix.base.timemachine import time_machine_now_assigned
 from pretix.testutils.scope import classscope
 from pretix.testutils.sessions import get_cart_session_key
@@ -5443,6 +5444,46 @@ class CheckoutSeatingTest(BaseCheckoutTestCase, TestCase):
         self.cp1.save()
         self.event.settings.seating_choice = False
         _perform_order(self.event, self._manual_payment(), [self.cp1.pk], 'admin@example.org', 'en', None, {}, 'web')
+
+    @scopes_disabled()
+    def test_seat_not_required_if_narrowed_by_signal(self):
+        # Regression: perform_order()'s own requires_seat annotation (separate from
+        # CartManager._is_seated(), used by cart/add) only checked the event-wide
+        # setting, so a position added seatless via a signal-narrowed subevent got
+        # rejected again here at order placement, even though cart/add allowed it.
+        self.cp1.seat = None
+        self.cp1.save()
+
+        def receiver(sender, subevent, **kwargs):
+            return False
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            _perform_order(self.event, self._manual_payment(), [self.cp1.pk], 'admin@example.org', 'en', None, {}, 'web')
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    @scopes_disabled()
+    def test_seat_required_if_widened_by_signal_even_if_event_choice_off(self):
+        # Mirrors test_seat_not_required_if_narrowed_by_signal in the other
+        # direction: the signal can also turn choice ON for a (sub)event even
+        # though the event-wide setting is off, and perform_order() must honor
+        # that the same way cart/add already does.
+        self.cp1.seat = None
+        self.cp1.save()
+        self.event.settings.seating_choice = False
+
+        def receiver(sender, subevent, **kwargs):
+            return True
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            with self.assertRaises(OrderError):
+                _perform_order(self.event, self._manual_payment(), [self.cp1.pk], 'admin@example.org', 'en', None, {}, 'web')
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
 
     @scopes_disabled()
     def test_seat_not_allowed(self):

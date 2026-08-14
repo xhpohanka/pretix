@@ -64,6 +64,7 @@ from pretix.base.services.cart import (
     CartError, add_items_to_cart, apply_voucher, clear_cart, error_messages,
     extend_cart_reservation, remove_cart_position,
 )
+from pretix.base.signals import resolve_seating_choice
 from pretix.base.timemachine import time_machine_now
 from pretix.base.views.tasks import AsyncAction
 from pretix.helpers.http import redirect_to_url
@@ -705,7 +706,9 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, CartMixin, TemplateView
         context['items_by_category'] = item_group_by_category(items)
 
         context['subevent'] = self.subevent
-        context['seating_available'] = self.request.event.settings.seating_choice and self.voucher.seating_available(self.subevent)
+        context['seating_available'] = (
+            resolve_seating_choice(self.request.event, self.subevent) and self.voucher.seating_available(self.subevent)
+        )
 
         context['new_tab'] = (
             'require_cookie' in self.request.GET and

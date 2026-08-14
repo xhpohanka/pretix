@@ -56,6 +56,7 @@ from pretix.base.models.items import (
     ItemAddOn, ItemBundle, SubEventItem, SubEventItemVariation,
 )
 from pretix.base.services.cart import CartError, CartManager, error_messages
+from pretix.base.signals import seating_choice_for_subevent
 from pretix.testutils.scope import classscope
 from pretix.testutils.sessions import get_cart_session_key
 
@@ -4605,6 +4606,129 @@ class CartSeatingTest(CartTestMixin, TestCase):
         with scopes_disabled():
             objs = list(CartPosition.objects.filter(cart_id=self.session_key, event=self.event))
             self.assertEqual(len(objs), 0)
+
+    def test_add_seat_not_required_if_narrowed_by_signal(self):
+        # event-wide seating_choice stays on, but a receiver narrows it off for this
+        # (sub)event specifically - used by plugins that add a per-subevent override.
+        # EventPluginSignal only calls receivers belonging to a plugin enabled for the
+        # event; __mocked_app makes this test receiver count as always-active core
+        # code instead, the same technique used in test_datasync.py.
+        def receiver(sender, subevent, **kwargs):
+            return False
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            self.client.post('/%s/%s/cart/add' % (self.orga.slug, self.event.slug), {
+                'item_%d' % self.ticket.id: '1',
+            }, follow=True)
+            with scopes_disabled():
+                objs = list(CartPosition.objects.filter(cart_id=self.session_key, event=self.event))
+                self.assertEqual(len(objs), 1)
+                assert objs[0].seat is None
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    @classscope(attr='orga')
+    def test_extend_without_seat_if_narrowed_by_signal(self):
+        cp = CartPosition.objects.create(
+            event=self.event, cart_id=self.session_key, item=self.ticket, price=Decimal('23.00'),
+            expires=now() - timedelta(minutes=10), max_extend=now() + 10 * self.cart_reservation_time,
+        )
+
+        def receiver(sender, subevent, **kwargs):
+            return False
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            self.cm.commit()
+            cp.refresh_from_db()
+            assert cp.expires > now()
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    @classscope(attr='orga')
+    def test_extend_requires_seat_if_widened_by_signal(self):
+        self.event.settings.seating_choice = False
+        cp = CartPosition.objects.create(
+            event=self.event, cart_id=self.session_key, item=self.ticket, price=Decimal('23.00'),
+            expires=now() - timedelta(minutes=10), max_extend=now() + 10 * self.cart_reservation_time,
+        )
+
+        def receiver(sender, subevent, **kwargs):
+            return True
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            with self.assertRaises(CartError):
+                self.cm.commit()
+            assert not CartPosition.objects.filter(pk=cp.pk).exists()
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    def test_seat_not_allowed_if_narrowed_by_signal(self):
+        def receiver(sender, subevent, **kwargs):
+            return False
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            self.client.post('/%s/%s/cart/add' % (self.orga.slug, self.event.slug), {
+                'seat_%d' % self.ticket.id: self.seat_a2.seat_guid,
+            }, follow=True)
+            with scopes_disabled():
+                objs = list(CartPosition.objects.filter(cart_id=self.session_key, event=self.event))
+                self.assertEqual(len(objs), 0)
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    def test_seat_allowed_if_widened_by_signal_even_if_event_choice_off(self):
+        # the signal can fully decide seat choice for a (sub)event in either
+        # direction, overriding the event-wide setting - not just narrow it
+        self.event.settings.seating_choice = False
+
+        def receiver(sender, subevent, **kwargs):
+            return True
+        setattr(receiver, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(receiver)
+        try:
+            self.client.post('/%s/%s/cart/add' % (self.orga.slug, self.event.slug), {
+                'seat_%d' % self.ticket.id: self.seat_a2.seat_guid,
+            }, follow=True)
+            with scopes_disabled():
+                objs = list(CartPosition.objects.filter(cart_id=self.session_key, event=self.event))
+                self.assertEqual(len(objs), 1)
+                assert objs[0].seat == self.seat_a2
+        finally:
+            seating_choice_for_subevent.disconnect(receiver)
+
+    def test_seat_not_allowed_if_narrowed_by_signal_even_if_another_receiver_widens(self):
+        # False takes precedence over True when receivers disagree (safety-first)
+        self.event.settings.seating_choice = False
+
+        def allow(sender, subevent, **kwargs):
+            return True
+        setattr(allow, '__mocked_app', 'CORE')
+
+        def deny(sender, subevent, **kwargs):
+            return False
+        setattr(deny, '__mocked_app', 'CORE')
+
+        seating_choice_for_subevent.connect(allow)
+        seating_choice_for_subevent.connect(deny)
+        try:
+            self.client.post('/%s/%s/cart/add' % (self.orga.slug, self.event.slug), {
+                'seat_%d' % self.ticket.id: self.seat_a2.seat_guid,
+            }, follow=True)
+            with scopes_disabled():
+                objs = list(CartPosition.objects.filter(cart_id=self.session_key, event=self.event))
+                self.assertEqual(len(objs), 0)
+        finally:
+            seating_choice_for_subevent.disconnect(allow)
+            seating_choice_for_subevent.disconnect(deny)
 
     def test_add_with_seat_with_variation(self):
         with scopes_disabled():

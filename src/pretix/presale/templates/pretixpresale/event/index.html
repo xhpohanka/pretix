@@ -189,7 +189,12 @@
                     action="{% eventurl request.event "presale:event.cart.add" cart_namespace=cart_namespace %}?next={{ cart_redirect|urlencode }}&next_error={{ request.path|urlencode }}">
                 {% csrf_token %}
                 <input type="hidden" name="subevent" value="{{ subevent.id|default_if_none:"" }}" />
-                {% if ev.seating_plan_id and event.settings.seating_choice %}
+                {% if ev.seating_plan_id %}
+                    {# Whether choice is actually enabled (event-wide setting, further #}
+                    {# overridden per-subevent via the seating_choice_for_subevent signal) #}
+                    {# is the receiver's own call to make - see pretix_seating's #}
+                    {# render_plan_presale for the reference implementation, which #}
+                    {# returns "" when choice isn't enabled for this (sub)event. #}
                     {% if event.has_subevents %}
                         {% eventsignal event "pretix.presale.signals.render_seating_plan" request=request subevent=subevent %}
                     {% else %}
