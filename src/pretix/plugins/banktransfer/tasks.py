@@ -77,11 +77,11 @@ def notify_incomplete_payment(o: Order):
         )
 
 
-def cancel_old_payments(order):
+def cancel_old_payments(order, provider='banktransfer'):
     for p in order.payments.filter(
         state__in=(OrderPayment.PAYMENT_STATE_PENDING,
                    OrderPayment.PAYMENT_STATE_CREATED),
-        provider='banktransfer',
+        provider=provider,
     ):
         try:
             with transaction.atomic():
@@ -135,29 +135,57 @@ def _find_order_for_invoice_id(base_qs, prefixes, number):
 
 @transaction.atomic
 def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_slug, event: Event = None, organizer: Organizer = None):
-    orders = []
+    order_matches = []
     if event:
         for slug, code in matches:
             order = _find_order_for_code(event.orders, code)
             if order:
-                if order.code not in {o.code for o in orders}:
-                    orders.append(order)
+                if order.pk not in {o.pk for o, provider in order_matches}:
+                    order_matches.append((order, 'banktransfer'))
             else:
                 order = _find_order_for_invoice_id(Invoice.objects.filter(event=event), (slug, regex_match_to_slug.get(slug, slug)), code)
-                if order and order.code not in {o.code for o in orders}:
-                    orders.append(order)
+                if order and order.pk not in {o.pk for o, provider in order_matches}:
+                    order_matches.append((order, 'banktransfer'))
     else:
         qs = Order.objects.filter(event__organizer=organizer)
         for slug, code in matches:
             original_slug = regex_match_to_slug.get(slug, slug)
             order = _find_order_for_code(qs.filter(Q(event__slug__iexact=slug) | Q(event__slug__iexact=original_slug)), code)
             if order:
-                if order.code not in {o.code for o in orders}:
-                    orders.append(order)
+                if order.pk not in {o.pk for o, provider in order_matches}:
+                    order_matches.append((order, 'banktransfer'))
             else:
                 order = _find_order_for_invoice_id(Invoice.objects.filter(event__organizer=organizer), (slug, original_slug), code)
-                if order and order.code not in {o.code for o in orders}:
-                    orders.append(order)
+                if order and order.pk not in {o.pk for o, provider in order_matches}:
+                    order_matches.append((order, 'banktransfer'))
+
+    from .payment import BankTransfer
+    from .signals import resolve_transaction
+
+    owner = organizer or event.organizer
+    for receiver, payment in resolve_transaction.send(
+        owner,
+        transaction=trans,
+        organizer=owner,
+        event=event,
+        reference=trans.reference,
+        payer=trans.payer,
+        amount=trans.amount,
+        currency=trans.currency,
+    ):
+        if payment is None:
+            continue
+        if not isinstance(payment, OrderPayment):
+            raise TypeError('Bank transfer transaction matchers must return an OrderPayment or None.')
+        order = payment.order
+        if order.event.organizer_id != owner.pk or (event and order.event_id != event.pk):
+            continue
+        if not isinstance(payment.payment_provider, BankTransfer):
+            raise TypeError('Matched payments must use BankTransfer or a subclass.')
+        if order.pk not in {o.pk for o, provider in order_matches}:
+            order_matches.append((order, payment.provider))
+
+    orders = [o for o, provider in order_matches]
 
     if not orders:
         # No match
@@ -178,9 +206,9 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
             return
 
         # we can!
-        splits = [(o, o.pending_sum) for o in orders]
+        splits = [(o, o.pending_sum, provider) for o, provider in order_matches]
     else:
-        splits = [(orders[0], trans.amount)]
+        splits = [(orders[0], trans.amount, order_matches[0][1])]
 
     for o in orders:
         if o.status == Order.STATUS_PAID and o.pending_sum <= Decimal('0.00'):
@@ -200,7 +228,7 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
             return
 
     trans.state = BankTransaction.STATE_VALID
-    for order, amount in splits:
+    for order, amount, provider in splits:
         info_data = {
             'reference': trans.reference,
             'date': trans.date_parsed.isoformat() if trans.date_parsed else trans.date,
@@ -213,15 +241,15 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
         if amount < Decimal("0.00"):
             pending_refund = order.refunds.filter(
                 amount=-amount,
-                provider__in=('manual', 'banktransfer'),
+                provider__in=('manual', provider),
                 state__in=(OrderRefund.REFUND_STATE_CREATED, OrderRefund.REFUND_STATE_TRANSIT),
             ).first()
             existing_payment = order.payments.filter(
-                provider='banktransfer',
+                provider=provider,
                 state__in=(OrderPayment.PAYMENT_STATE_CONFIRMED,),
             ).first()
             if pending_refund:
-                pending_refund.provider = "banktransfer"
+                pending_refund.provider = provider
                 pending_refund.info_data = {
                     **pending_refund.info_data,
                     **info_data,
@@ -239,7 +267,7 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
                     amount=-amount,
                     order=order,
                     execution_date=now(),
-                    provider='banktransfer',
+                    provider=provider,
                     info=json.dumps(info_data)
                 )
                 order.log_action('pretix.event.order.refund.created.externally', {
@@ -251,7 +279,7 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
         try:
             p, created = order.payments.get_or_create(
                 amount=amount,
-                provider='banktransfer',
+                provider=provider,
                 state__in=(OrderPayment.PAYMENT_STATE_CREATED, OrderPayment.PAYMENT_STATE_PENDING),
                 defaults={
                     'state': OrderPayment.PAYMENT_STATE_CREATED,
@@ -261,7 +289,7 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
             created = False
             p = order.payments.filter(
                 amount=amount,
-                provider='banktransfer',
+                provider=provider,
                 state__in=(OrderPayment.PAYMENT_STATE_CREATED, OrderPayment.PAYMENT_STATE_PENDING),
             ).last()
 
@@ -283,9 +311,9 @@ def _handle_transaction(trans: BankTransaction, matches: tuple, regex_match_to_s
             p.confirm()
         except Quota.QuotaExceededException:
             # payment confirmed but order status could not be set, no longer problem of this plugin
-            cancel_old_payments(order)
+            cancel_old_payments(order, provider)
         else:
-            cancel_old_payments(order)
+            cancel_old_payments(order, provider)
 
             order.refresh_from_db()
             if order.pending_sum > Decimal('0.00') and order.status == Order.STATUS_PENDING:
@@ -429,14 +457,10 @@ def process_banktransfers(self, job: int, data: list) -> None:
                     else:
                         matches = matches_with_whitespace
 
-                    if matches:
-                        if job.event:
-                            _handle_transaction(trans, matches, regex_match_to_slug, event=job.event)
-                        else:
-                            _handle_transaction(trans, matches, regex_match_to_slug, organizer=job.organizer)
+                    if job.event:
+                        _handle_transaction(trans, matches, regex_match_to_slug, event=job.event)
                     else:
-                        trans.state = BankTransaction.STATE_NOMATCH
-                        trans.save()
+                        _handle_transaction(trans, matches, regex_match_to_slug, organizer=job.organizer)
             except LockTimeoutException:
                 try:
                     self.retry()

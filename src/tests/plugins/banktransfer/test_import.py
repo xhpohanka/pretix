@@ -49,6 +49,7 @@ from pretix.base.models import (
 from pretix.base.services.invoices import generate_invoice
 from pretix.plugins.banktransfer.models import BankImportJob, BankTransaction
 from pretix.plugins.banktransfer.tasks import process_banktransfers
+from pretix.plugins.banktransfer.signals import resolve_transaction
 
 
 @pytest.fixture
@@ -455,6 +456,38 @@ def test_keep_unmatched(env, orga_job):
         job = BankImportJob.objects.last()
         t = job.transactions.last()
         assert t.state == BankTransaction.STATE_NOMATCH
+
+
+@pytest.mark.django_db
+def test_additional_transaction_matcher(env, job):
+    with scopes_disabled():
+        payment = env[2].payments.create(
+            provider="banktransfer", amount=env[2].total,
+            state=OrderPayment.PAYMENT_STATE_PENDING,
+        )
+
+    def matcher(sender, transaction, organizer, event, reference, amount, currency, **kwargs):
+        assert transaction.reference == reference == "CUSTOM REFERENCE"
+        assert organizer == env[0].organizer
+        assert event == env[0]
+        assert amount == Decimal("23.00")
+        return payment
+
+    matcher.__module__ = "pretix.plugins.banktransfer.tests"
+    resolve_transaction.connect(matcher, dispatch_uid="test_banktransfer_additional_matcher")
+    try:
+        process_banktransfers(job, [{
+            "payer": "Karla Kundin", "reference": "CUSTOM REFERENCE",
+            "date": "2016-01-26", "amount": "23.00",
+        }])
+    finally:
+        resolve_transaction.disconnect(dispatch_uid="test_banktransfer_additional_matcher")
+
+    with scopes_disabled():
+        payment.refresh_from_db()
+    assert payment.state == OrderPayment.PAYMENT_STATE_CONFIRMED
+    env[2].refresh_from_db()
+    assert env[2].status == Order.STATUS_PAID
 
 
 @pytest.mark.django_db
