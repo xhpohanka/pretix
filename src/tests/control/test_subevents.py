@@ -27,9 +27,52 @@ from django_scopes import scopes_disabled
 from tests.base import SoupTest, extract_form_fields
 
 from pretix.base.models import (
-    Event, Order, OrderPosition, Organizer, SubEvent, Team, User,
+    Event, Order, OrderPosition, Organizer, Seat, SubEvent, Team, User,
 )
 from pretix.base.models.items import SubEventItem
+
+SAMPLE_PLAN = """{
+  "name": "Sample plan",
+  "categories": [
+    {
+      "name": "Stalls",
+      "color": "#33ffff"
+    }
+  ],
+  "zones": [
+    {
+      "name": "Main Area",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "rows": [
+        {
+          "row_number": "0",
+          "seats": [
+            {
+              "seat_guid": "0-0",
+              "seat_number": "0-0",
+              "position": {
+                "x": 0,
+                "y": 0
+              },
+              "category": "Stalls"
+            }
+          ],
+          "position": {
+            "x": 40,
+            "y": 25
+          }
+        }
+      ]
+    }
+  ],
+  "size": {
+    "width": 600,
+    "height": 500
+  }
+}"""
 
 
 class SubEventsTest(SoupTest):
@@ -108,6 +151,92 @@ class SubEventsTest(SoupTest):
             sei = SubEventItem.objects.get(subevent=se, item=self.ticket)
             assert sei.price == 12
             assert se.checkinlist_set.count() == 1
+
+    def test_create_copy_from_copies_seating_data_and_fires_signal(self):
+        from pretix.base.models.seating import SeatCategoryMapping
+        from pretix.base.services.seating import generate_seats
+        from pretix.base.signals import subevent_copy_data
+
+        with scopes_disabled():
+            plan = self.orga1.seating_plans.create(name="Plan", layout=SAMPLE_PLAN)
+            self.subevent1.seating_plan = plan
+            self.subevent1.save()
+            mapping = SeatCategoryMapping.objects.create(
+                event=self.event1, subevent=self.subevent1,
+                layout_category="Stalls", product=self.ticket,
+            )
+            # Materializing the actual Seat row the same way pretix_seatmap's own control
+            # view would, rather than just plan+mapping - this is what a real, correctly
+            # set up seated date looks like, as opposed to the half-configured state a
+            # plain plan+mapping copy would otherwise be indistinguishable from.
+            generate_seats(self.event1, self.subevent1, plan, {"Stalls": self.ticket})
+            old_seat = self.subevent1.seats.get()
+            old_seat.blocked = True
+            old_seat.save(update_fields=["blocked"])
+
+        received = []
+
+        def _receiver(sender, subevent=None, other=None, **kwargs):
+            received.append((subevent, other))
+
+        setattr(_receiver, '__mocked_app', 'CORE')
+        subevent_copy_data.connect(_receiver, dispatch_uid="test_subevent_copy_data_receiver")
+
+        try:
+            url = '/control/event/ccc/30c3/subevents/add?copy_from=%d' % self.subevent1.pk
+            doc = self.get_doc(url)
+            assert doc.select("input[name=quotas-TOTAL_FORMS]")
+            doc = self.post_doc(url, {
+                'name_0': 'SE3',
+                'active': 'on',
+                'date_from_0': '2017-07-01',
+                'date_from_1': '10:00:00',
+                'date_to_0': '2017-07-01',
+                'date_to_1': '12:00:00',
+                'location_0': 'Hamburg',
+                'presale_start_0': '2017-06-20',
+                'presale_start_1': '10:00:00',
+                'checkinlist_set-TOTAL_FORMS': '1',
+                'checkinlist_set-INITIAL_FORMS': '0',
+                'checkinlist_set-MIN_NUM_FORMS': '0',
+                'checkinlist_set-MAX_NUM_FORMS': '1000',
+                'checkinlist_set-0-name': 'Default',
+                'checkinlist_set-0-all_products': 'on',
+                'quotas-TOTAL_FORMS': '1',
+                'quotas-INITIAL_FORMS': '0',
+                'quotas-MIN_NUM_FORMS': '0',
+                'quotas-MAX_NUM_FORMS': '1000',
+                'quotas-0-name': 'Q1',
+                'quotas-0-size': '50',
+                'quotas-0-itemvars': str(self.ticket.pk),
+                'item-%d-price' % self.ticket.pk: '12',
+            })
+            assert doc.select(".alert-success")
+        finally:
+            subevent_copy_data.disconnect(dispatch_uid="test_subevent_copy_data_receiver")
+
+        with scopes_disabled():
+            se = self.event1.subevents.get(name__icontains="SE3")
+            assert se.seating_plan_id == plan.pk
+            new_mapping = SeatCategoryMapping.objects.get(subevent=se)
+            assert new_mapping.layout_category == "Stalls"
+            assert new_mapping.product_id == self.ticket.pk
+            assert new_mapping.pk != mapping.pk
+
+            # Copying the plan/mapping alone isn't enough - the actual Seat rows are a
+            # separate table again and have to be copied too, or the new date looks seated
+            # (plan + mapping present) while having no seats to actually offer. A direct
+            # row copy (rather than a fresh generate_seats() call) also has to carry over a
+            # seat that was individually blocked on the source date.
+            new_seat = Seat.objects.get(subevent=se)
+            assert new_seat.pk != old_seat.pk
+            assert new_seat.seat_guid == old_seat.seat_guid == "0-0"
+            assert new_seat.product_id == self.ticket.pk
+            assert new_seat.blocked is True
+
+        assert len(received) == 1
+        assert received[0][0].pk == se.pk
+        assert received[0][1].pk == self.subevent1.pk
 
     def test_modify(self):
         doc = self.get_doc('/control/event/ccc/30c3/subevents/%d/edit' % self.subevent1.pk)

@@ -944,6 +944,26 @@ keyword argument will contain the event to **copy from**. The keyword arguments
 in the new event of the respective types.
 """
 
+subevent_copy_data = EventPluginSignal()
+"""
+Arguments: ``subevent``, ``other``
+
+This signal is sent out when a new date (subevent) is created as a copy of an existing
+date, i.e. using the "copy from an existing date" feature available both when adding a
+single date and when bulk-adding dates. You can listen to this signal to copy data or
+configuration stored within your plugin's own models that is keyed to a specific
+subevent.
+
+Unlike ``event_copy_data``, no object-ID mapping arguments are passed, since both dates
+always belong to the *same* event and therefore already share the same products, tax
+rules, quotas, etc. - core's per-subevent data (``SubEventItem``, quotas, check-in lists,
+seating plan and category mappings) is already copied by the calling view before this
+signal is sent, so you don't need to duplicate that.
+
+The ``sender`` keyword argument will contain the event. The ``subevent`` keyword argument
+contains the newly created date, ``other`` the date it was copied from.
+"""
+
 orderposition_blocked_display = EventPluginSignal()
 """
 Arguments: ``orderposition``, ``block_name``

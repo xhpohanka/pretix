@@ -69,6 +69,7 @@ from pretix.base.models.orders import CancellationRequest
 from pretix.base.reldate import RelativeDate, RelativeDateWrapper
 from pretix.base.services import tickets
 from pretix.base.services.quotas import QuotaAvailability
+from pretix.base.signals import subevent_copy_data
 from pretix.base.views.tasks import AsyncFormView
 from pretix.control.forms.checkin import SimpleCheckinListForm
 from pretix.control.forms.filter import SubEventFilterForm
@@ -658,6 +659,38 @@ class SubEventUpdate(EventPermissionRequiredMixin, SubEventEditorMixin, UpdateVi
         )
 
 
+def _copy_subevent_seating_data(subevent, other):
+    """
+    seating_plan itself is already carried over by the plain instance copy that builds
+    ``subevent`` (copy.copy()/modelcopy() include every model field, including FKs) - but
+    SeatCategoryMapping and Seat each live in their own table, so they need an explicit copy.
+    No id-mapping is needed for ``product`` since ``other`` is always a date of the very same
+    event, so both share the same product catalog.
+
+    Copying the mapping alone isn't enough: the actual per-seat Seat rows are a further,
+    separate table again, and without them the new date looks seated (it has a plan and a
+    mapping) while actually having zero seats to offer - indistinguishable from a genuinely
+    seated date from the outside, but unbookable. Seats are copied row-for-row here rather
+    than regenerated from the plan's geometry via generate_seats(), matching how the
+    whole-event clone handles it (Event.copy_data_from) - that also preserves any seat
+    individually marked ``blocked`` on ``other``, which generate_seats() would silently drop
+    without an explicit (and here nonexistent) list of which guids to re-block.
+    """
+    for m in other.seat_category_mappings.all():
+        m.pk = None
+        m.event = subevent.event
+        m.subevent = subevent
+        m.save(force_insert=True)
+
+    for s in other.seats.all():
+        s.pk = None
+        s.event = subevent.event
+        s.subevent = subevent
+        s.save(force_insert=True)
+
+    subevent_copy_data.send(sender=subevent.event, subevent=subevent, other=other)
+
+
 class SubEventCreate(SubEventEditorMixin, EventPermissionRequiredMixin, CreateView):
     model = SubEvent
     template_name = 'pretixcontrol/subevents/edit.html'
@@ -735,6 +768,8 @@ class SubEventCreate(SubEventEditorMixin, EventPermissionRequiredMixin, CreateVi
         for f in self.plugin_forms:
             f.subevent = form.instance
             f.save()
+        if self.copy_from:
+            _copy_subevent_seating_data(form.instance, self.copy_from)
         return ret
 
     def form_invalid(self, form):
@@ -1042,6 +1077,8 @@ class SubEventBulkCreate(SubEventEditorMixin, EventPermissionRequiredMixin, Asyn
 
         for i, se in enumerate(subevents):
             se.save(clear_cache=False)
+            if self.copy_from:
+                _copy_subevent_seating_data(se, self.copy_from)
             if i % 100 == 0:
                 set_progress(10 * i / len(subevents))
 
