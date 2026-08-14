@@ -75,6 +75,27 @@ def test_plugins_called(event, mocker):
     checkout_flow_steps.send.assert_called_once_with(event)
 
 
+@pytest.mark.django_db
+def test_payment_required_by_default(event, req_with_session, mocker):
+    req_with_session.event = event
+    mocker.patch('pretix.presale.checkoutflow.get_cart', return_value=[])
+    mocker.patch.object(event, 'get_payment_providers', return_value={})
+    step = checkoutflow.PaymentStep(event)
+    assert step.is_applicable(req_with_session)
+
+
+@pytest.mark.django_db
+def test_payment_can_be_made_optional_by_plugin(event, req_with_session, mocker):
+    req_with_session.event = event
+    signal = mocker.patch('pretix.presale.checkoutflow.checkout_payment_required.send')
+    signal.return_value = [(None, None), (None, False)]
+    mocker.patch('pretix.presale.checkoutflow.get_cart', return_value=[])
+    mocker.patch.object(event, 'get_payment_providers', return_value={})
+    step = checkoutflow.PaymentStep(event)
+    assert not step.is_applicable(req_with_session)
+    signal.assert_called_once_with(sender=event, request=req_with_session)
+
+
 def with_mocked_step(mocker, step, event):
     from pretix.presale.signals import checkout_flow_steps
     mocker.patch('pretix.presale.signals.checkout_flow_steps.send')

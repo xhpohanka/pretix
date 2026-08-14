@@ -89,7 +89,7 @@ from pretix.presale.forms.checkout import (
 from pretix.presale.forms.customer import AuthenticationForm, RegistrationForm
 from pretix.presale.signals import (
     checkout_all_optional, checkout_confirm_messages, checkout_flow_steps,
-    contact_form_fields, contact_form_fields_overrides,
+    checkout_payment_required, contact_form_fields, contact_form_fields_overrides,
     order_api_meta_from_request, order_meta_from_request, question_form_fields,
     question_form_fields_overrides,
 )
@@ -1271,6 +1271,18 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
         caches['default'].set(key + ':valid', True, timeout=12 * 3600)  # but recalculate after 12 hours
 
 
+def checkout_requires_payment(request):
+    return not any(
+        response is False
+        for receiver, response in checkout_payment_required.send(
+            sender=request.event, request=request
+        )
+    )
+
+
+PAYMENT_SELECTION_SKIPPED = "payment_selection_skipped"
+
+
 class PaymentStep(CartMixin, TemplateFlowStep):
     priority = 200
     identifier = "payment"
@@ -1339,6 +1351,11 @@ class PaymentStep(CartMixin, TemplateFlowStep):
         self.request = request
         self.request.pci_dss_payment_page = True
 
+        if request.POST.get("payment") == "__no_payment__" and not checkout_requires_payment(request):
+            self.cart_session.pop("payments", None)
+            self.cart_session[PAYMENT_SELECTION_SKIPPED] = True
+            return redirect_to_url(self.get_next_url(request))
+
         if "remove_payment" in request.POST:
             self._remove_payment(request.POST["remove_payment"])
             return redirect_to_url(self.get_step_url(request))
@@ -1346,6 +1363,7 @@ class PaymentStep(CartMixin, TemplateFlowStep):
         for p in self.provider_forms:
             pprov = p['provider']
             if pprov.identifier == request.POST.get('payment', ''):
+                self.cart_session.pop(PAYMENT_SELECTION_SKIPPED, None)
                 if not pprov.multi_use_supported:
                     # Providers with multi_use_supported will call this themselves
                     simulated_payments = self.cart_session.get('payments', {})
@@ -1426,6 +1444,7 @@ class PaymentStep(CartMixin, TemplateFlowStep):
         ctx['remaining'] = self._total_order_value - sum(p['payment_amount'] for p in ctx['current_payments']) + sum(p['fee'] for p in ctx['current_payments'])
         ctx['providers'] = self.provider_forms
         ctx['show_fees'] = any(p['fee'] for p in self.provider_forms)
+        ctx['payment_optional'] = not checkout_requires_payment(self.request)
 
         if len(self.provider_forms) == 1:
             ctx['selected'] = self.provider_forms[0]['provider'].identifier
@@ -1433,6 +1452,8 @@ class PaymentStep(CartMixin, TemplateFlowStep):
             ctx['selected'] = self.request.POST['payment']
         elif self.single_use_payment:
             ctx['selected'] = self.single_use_payment['provider']
+        elif self.cart_session.get(PAYMENT_SELECTION_SKIPPED):
+            ctx['selected'] = '__no_payment__'
         else:
             ctx['selected'] = ''
         return ctx
@@ -1441,6 +1462,11 @@ class PaymentStep(CartMixin, TemplateFlowStep):
         return prov.is_allowed(request, total=self._total_order_value)
 
     def is_completed(self, request, warn=False):
+        if (
+            self.cart_session.get(PAYMENT_SELECTION_SKIPPED)
+            and not checkout_requires_payment(request)
+        ):
+            return True
         if not self.cart_session.get('payments'):
             if warn:
                 messages.error(request, _('Please select a payment method to proceed.'))
@@ -1510,6 +1536,11 @@ class PaymentStep(CartMixin, TemplateFlowStep):
                 elif provider.identifier in used_providers:
                     # is_allowed might have changed, e.g. after add-on selection
                     self.cart_session['payments'] = [p for p in self.cart_session['payments'] if p['provider'] != provider.identifier]
+
+        if not checkout_requires_payment(request) and not self.provider_forms:
+            self.cart_session.pop('payments', None)
+            self.cart_session[PAYMENT_SELECTION_SKIPPED] = True
+            return False
 
         return True
 
@@ -1660,6 +1691,10 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
             customer=self.cart_session.get('customer'),
             override_now_dt=time_machine_now(default=None),
             api_meta=api_meta,
+            allow_unpaid=(
+                not checkout_requires_payment(request)
+                and self.cart_session.get(PAYMENT_SELECTION_SKIPPED, False)
+            ),
         )
 
     def get_success_message(self, value):

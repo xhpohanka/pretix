@@ -157,6 +157,18 @@ a subclass of ``pretix.presale.checkoutflow.BaseCheckoutFlowStep``.
 As with all event plugin signals, the ``sender`` keyword argument will contain the event.
 """
 
+checkout_payment_required = EventPluginSignal()
+"""
+Arguments: ``request``
+
+This signal allows plugins to make payment selection optional for the current checkout. If any
+receiver explicitly returns ``False``, the payment page offers a choice to continue without a
+payment. If no regular payment provider is available, the payment step is skipped automatically.
+With no receiver or only receivers returning other values, payment selection remains required.
+
+As with all event plugin signals, the ``sender`` keyword argument will contain the event.
+"""
+
 voucher_redeem_info = EventPluginSignal()
 """
 Arguments: ``voucher``

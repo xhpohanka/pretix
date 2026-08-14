@@ -120,6 +120,22 @@
                         </div>
                     </fieldset>
                 {% endfor %}
+                {% if payment_optional %}
+                    <fieldset class="panel panel-default accordion-panel">
+                        <legend class="accordion-radio">
+                            <label class="panel-heading">
+                                <span class="panel-title">
+                                    <input type="radio" name="payment" value="__no_payment__"
+                                           {% if selected == "__no_payment__" %}checked="checked"{% endif %}>
+                                    <strong class="accordion-label-text">{% trans "Reserve and pay later" %}</strong>
+                                </span>
+                            </label>
+                        </legend>
+                        <div class="panel-body form-horizontal">
+                            {% trans "Create an unpaid reservation. You can choose a payment method later." %}
+                        </div>
+                    </fieldset>
+                {% endif %}
                 {% if not providers %}
                     <p><em>{% trans "There are no payment providers enabled." %}</em></p>
                     {% if not event.live %}
