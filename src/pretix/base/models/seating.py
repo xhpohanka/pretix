@@ -230,7 +230,9 @@ class Seat(models.Model):
             order__event_id=event_id,
             subevent=subevent,
             seat_id=OuterRef('pk'),
-            order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID]
+        ).filter(
+            Q(order__status=Order.STATUS_PAID) |
+            Q(order__status=Order.STATUS_PENDING, order__expires__gte=now())
         )
         if ignore_order_id:
             opqs = opqs.exclude(order_id=ignore_order_id)
@@ -293,8 +295,10 @@ class Seat(models.Model):
         if not always_allow_blocked and self.blocked and sales_channel not in self.event.settings.seating_allow_blocked_seats_for_channel:
             return False
         opqs = self.orderposition_set.filter(
-            order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID],
             canceled=False
+        ).filter(
+            Q(order__status=Order.STATUS_PAID) |
+            Q(order__status=Order.STATUS_PENDING, order__expires__gte=now())
         )
         cpqs = self.cartposition_set.filter(expires__gte=now())
         vqs = self.vouchers.filter(

@@ -2847,7 +2847,7 @@ class SeatingTestCase(TestCase):
             code='FOO', event=self.event, email='dummy@dummy.test', total=Decimal("30"),
             sales_channel=self.event.organizer.sales_channels.get(identifier="web"),
             locale='en', status=Order.STATUS_PAID, datetime=now(),
-            expires=now() + timedelta(days=10),
+            expires=now() - timedelta(days=10),
         )
         OrderPosition.objects.create(
             order=o, item=self.ticket, variation=None, price=Decimal("12"),
@@ -2855,6 +2855,21 @@ class SeatingTestCase(TestCase):
         )
         assert set(self.event.free_seats()) == {self.seat_a2}
         assert not self.seat_a1.is_available()
+
+    @classscope(attr='organizer')
+    def test_order_pending_expired_in_time(self):
+        o = Order.objects.create(
+            code='FOO', event=self.event, email='dummy@dummy.test', total=Decimal("30"),
+            sales_channel=self.event.organizer.sales_channels.get(identifier="web"),
+            locale='en', status=Order.STATUS_PENDING, datetime=now(),
+            expires=now() - timedelta(days=10),
+        )
+        OrderPosition.objects.create(
+            order=o, item=self.ticket, variation=None, price=Decimal("12"),
+            seat=self.seat_a1
+        )
+        assert set(self.event.free_seats()) == {self.seat_a1, self.seat_a2}
+        assert self.seat_a1.is_available()
 
     @classscope(attr='organizer')
     def test_order_expired(self):
