@@ -36,12 +36,12 @@
                     – {{ line.variation }}
                 {% endif %}
                 </p>
-                {% if line.seat or line.voucher or line.subevent or line.used_membership or line.blocked or line.valid_from or line.valid_until %}
+                {% if line.seat_visible_to_customer or line.voucher or line.subevent or line.used_membership or line.blocked or line.valid_from or line.valid_until %}
                     <dl class="dl-inline">
                 {% elif event.settings.show_checkin_number_user and line.checkin_count %}
                     <dl class="dl-inline">
                 {% endif %}
-                {% if line.seat %}
+                {% if line.seat_visible_to_customer %}
                     <div class="cart-icon-details">
                         <dt class="sr-only">{% trans "Seat:" %}</dt>
                         <dd>
@@ -140,7 +140,7 @@
                         </dd>
                     </div>
                 {% endif %}
-                {% if line.seat or line.voucher or line.subevent or line.used_membership or line.blocked or line.valid_from or line.valid_until %}
+                {% if line.seat_visible_to_customer or line.voucher or line.subevent or line.used_membership or line.blocked or line.valid_from or line.valid_until %}
                     </dl>
                 {% elif event.settings.show_checkin_number_user and line.checkin_count %}
                     </dl>

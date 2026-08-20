@@ -82,7 +82,10 @@ from pretix.base.i18n import language
 from pretix.base.models import Customer, User
 from pretix.base.reldate import RelativeDateWrapper
 from pretix.base.settings import PERSON_NAME_SCHEMES, ROUNDING_MODES
-from pretix.base.signals import allow_ticket_download, order_gracefully_delete
+from pretix.base.signals import (
+    allow_ticket_download, order_gracefully_delete,
+    orderposition_seat_is_visible_to_customer,
+)
 from pretix.base.timemachine import time_machine_now
 
 from ...helpers import OF_SELF
@@ -1583,6 +1586,10 @@ class AbstractPosition(RoundingCorrectionMixin, models.Model):
     @property
     def item_and_variation(self):
         return self.item, self.variation
+
+    @property
+    def seat_visible_to_customer(self):
+        return self.seat_id is not None and orderposition_seat_is_visible_to_customer(self)
 
     @meta_info_data.setter
     def meta_info_data(self, d):

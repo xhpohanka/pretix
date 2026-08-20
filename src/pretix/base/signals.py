@@ -557,6 +557,28 @@ event. Additionally, a ``subevent`` keyword argument will contain the ``SubEvent
 """
 
 
+orderposition_seat_visible_to_customer = EventPluginSignal()
+"""
+Arguments: ``position``
+
+This signal is sent out to determine whether a seat assigned to an order position may
+be shown in a customer-facing context. Receivers should return ``None`` to defer to the
+default of showing the seat, or ``False`` to hide it. If multiple receivers respond,
+``False`` takes precedence.
+
+As with all event-plugin signals, the ``sender`` keyword argument will contain the
+event.
+"""
+
+
+def orderposition_seat_is_visible_to_customer(position):
+    """Resolve :data:`orderposition_seat_visible_to_customer` for a position."""
+    return not any(
+        response is False
+        for receiver, response in orderposition_seat_visible_to_customer.send(position.event, position=position)
+    )
+
+
 def resolve_seating_choice(event, subevent):
     """
     Resolves whether seat choice should be offered for a specific (sub)event, combining
