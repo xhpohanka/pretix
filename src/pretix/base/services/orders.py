@@ -1214,6 +1214,7 @@ def _perform_order(event: Event, payment_requests: List[dict], position_ids: Lis
         event,
         payment_provider=payment_requests[0]['provider'] if payment_requests else None,  # only for backwards compatibility
         payments=payment_requests,
+        sales_channel=sales_channel,
         email=email,
         positions=positions,
         locale=locale,

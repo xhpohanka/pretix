@@ -61,7 +61,11 @@ class CheckoutView(View):
 
         cart_error = None
         try:
-            validate_cart.send(sender=self.request.event, positions=get_cart(request))
+            validate_cart.send(
+                sender=self.request.event,
+                positions=get_cart(request),
+                sales_channel=request.sales_channel,
+            )
         except CartError as e:
             cart_error = e
 

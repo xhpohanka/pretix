@@ -727,8 +727,8 @@ As with all event-plugin signals, the ``sender`` keyword argument will contain t
 
 validate_order = EventPluginSignal()
 """
-Arguments: ``payments``, ``positions``, ``email``, ``locale``, ``invoice_address``,
-``meta_info``, ``customer``
+Arguments: ``payments``, ``positions``, ``sales_channel``, ``email``, ``locale``,
+``invoice_address``, ``meta_info``, ``customer``
 
 This signal is sent out when the user tries to confirm the order, before we actually create
 the order. It allows you to inspect the cart positions. Your return value will be ignored,
@@ -755,7 +755,7 @@ As with all event-plugin signals, the ``sender`` keyword argument will contain t
 
 validate_cart = EventPluginSignal()
 """
-Arguments: ``positions``
+Arguments: ``positions``, ``sales_channel``
 
 This signal is sent out before the user starts checkout. It includes an iterable
 with the current CartPosition objects.

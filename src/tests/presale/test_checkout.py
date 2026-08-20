@@ -189,6 +189,18 @@ class CheckoutTestCase(BaseCheckoutTestCase, TimemachineTestMixin, TestCase):
         self.assertRedirects(response, '/%s/%s/?require_cookie=true' % (self.orga.slug, self.event.slug),
                              target_status_code=200)
 
+    def test_validate_cart_receives_sales_channel(self):
+        with scopes_disabled():
+            CartPosition.objects.create(
+                event=self.event, cart_id=self.session_key, item=self.ticket,
+                price=23, expires=now() + timedelta(minutes=10)
+            )
+
+        with mock.patch('pretix.presale.views.checkout.validate_cart.send') as send:
+            self.client.get('/%s/%s/checkout/start' % (self.orga.slug, self.event.slug))
+
+        assert send.call_args.kwargs['sales_channel'].identifier == 'web'
+
     def test_reverse_charge(self):
         self.tr19.eu_reverse_charge = True
         self.tr19.home_country = Country('DE')

@@ -23,6 +23,7 @@ import json
 import zoneinfo
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -54,9 +55,9 @@ from pretix.base.services.invoices import (
     generate_cancellation, generate_invoice,
 )
 from pretix.base.services.orders import (
-    OrderChangeManager, OrderError, _create_order, approve_order, cancel_order,
-    deny_order, expire_orders, reactivate_order, send_download_reminders,
-    send_expiry_warnings,
+    OrderChangeManager, OrderError, _create_order, _perform_order,
+    approve_order, cancel_order, deny_order, expire_orders, reactivate_order,
+    send_download_reminders, send_expiry_warnings,
 )
 from pretix.base.signals import quota_availability
 from pretix.plugins.banktransfer.payment import BankTransfer
@@ -95,6 +96,23 @@ def test_expiry_days(event):
                           }],
                           locale='de')[0]
     assert (order.expires - today).days == 5
+
+
+@pytest.mark.django_db
+def test_validate_order_receives_sales_channel(event):
+    with mock.patch('pretix.base.services.orders.validate_order.send') as send:
+        with pytest.raises(OrderError):
+            _perform_order(
+                event,
+                email='dummy@example.org',
+                position_ids=[],
+                sales_channel='web',
+                payment_requests=[],
+                locale='de',
+                address=None,
+            )
+
+    assert send.call_args.kwargs['sales_channel'].identifier == 'web'
 
 
 @pytest.mark.django_db
