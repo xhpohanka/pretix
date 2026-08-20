@@ -1414,7 +1414,7 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                     shared_lock_objects=[self.context['event']]
                 )
 
-        qa = QuotaAvailability()
+        qa = QuotaAvailability(sales_channel=validated_data.get('sales_channel'))
         qa.queue(*[q for q, d in quota_diff_for_locking.items() if d > 0])
         qa.compute()
         v_avail = {}

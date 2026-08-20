@@ -54,7 +54,7 @@ from pretix.base.i18n import language
 from pretix.base.models import (
     CachedFile, CartPosition, Checkin, CheckinList, Event, Item, ItemCategory,
     ItemVariation, Order, OrderFee, OrderPayment, OrderPosition, OrderRefund,
-    Organizer, Question, Quota, ScheduledEventExport, SeatingPlan, User,
+    Organizer, Question, Quota, SalesChannel, ScheduledEventExport, SeatingPlan, User,
     Voucher, WaitingListEntry,
 )
 from pretix.base.models.event import SubEvent
@@ -64,6 +64,7 @@ from pretix.base.models.items import (
 from pretix.base.reldate import RelativeDate, RelativeDateWrapper
 from pretix.base.services.orders import OrderError, cancel_order, perform_order
 from pretix.base.services.quotas import QuotaAvailability
+from pretix.base.signals import quota_availability
 from pretix.helpers import repeatable_reads_transaction
 from pretix.testutils.scope import classscope
 
@@ -125,6 +126,32 @@ def test_verify_repeatable_read_check():
 
 @pytest.mark.usefixtures("fakeredis_client")
 class QuotaTestCase(BaseQuotaTestCase):
+    @classscope(attr='o')
+    def test_availability_signal_receives_sales_channel(self):
+        web = self.o.sales_channels.get(identifier='web')
+        pos = SalesChannel.objects.create(
+            organizer=self.o, identifier='pos', label='POS', type='web',
+        )
+        seen = []
+
+        def reserve_for_web(sender, quota, result, sales_channel, **kwargs):
+            seen.append(sales_channel)
+            if sales_channel == web:
+                return Quota.AVAILABILITY_OK, max(0, result[1] - 1)
+            return result
+
+        reserve_for_web.__module__ = 'pretix.base.services.quotas'
+        quota_availability.connect(reserve_for_web)
+        try:
+            cache = {}
+            self.assertEqual(self.quota.availability(_cache=cache, sales_channel=web)[1], 1)
+            self.assertEqual(self.quota.availability(_cache=cache, sales_channel=pos)[1], 2)
+            self.assertEqual(self.quota.availability()[1], 2)
+        finally:
+            quota_availability.disconnect(reserve_for_web)
+
+        self.assertEqual(seen, [web, pos, None])
+
     @classscope(attr='o')
     def test_available(self):
         self.quota.items.add(self.item1)
@@ -703,6 +730,15 @@ class QuotaTestCase(BaseQuotaTestCase):
         self.quota.refresh_from_db()
         assert self.quota.closed
         assert self.quota.all_logentries().filter(action_type="pretix.event.quota.closed").exists()
+
+    @classscope(attr='o')
+    def test_close_when_full_on_channel_calculation(self):
+        self.quota.close_when_sold_out = True
+        self.quota.size = 0
+        self.quota.save()
+        self.quota.availability(sales_channel=self.o.sales_channels.get(identifier='web'))
+        self.quota.refresh_from_db()
+        assert self.quota.closed
 
     @classscope(attr='o')
     def test_closed_reports_as_sold_out(self):

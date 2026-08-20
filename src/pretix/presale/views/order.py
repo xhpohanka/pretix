@@ -1625,6 +1625,7 @@ class OrderChangeMixin:
             self.order,
             notify=True,
             reissue_invoice=self.order.invoices.exists() or self.request.event.settings.get('invoice_generate') == 'True',
+            sales_channel=self.request.sales_channel,
         )
 
         form_valid = True

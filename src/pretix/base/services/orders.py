@@ -872,7 +872,7 @@ def _check_positions(event: Event, now_dt: datetime, time_machine_now_dt: dateti
                 if cp.voucher and cp.voucher.block_quota and cp.voucher.quota_id == quota.pk:
                     continue
                 if quota not in q_avail:
-                    avail = quota.availability(now_dt)
+                    avail = quota.availability(now_dt, sales_channel=sales_channel)
                     q_avail[quota] = avail[1] if avail[1] is not None else sys.maxsize
                 q_avail[quota] -= 1
                 if q_avail[quota] < 0:
@@ -1681,7 +1681,8 @@ class OrderChangeManager:
                 raise RuntimeError("Order position has not been created yet. Call commit() first on OrderChangeManager.")
             return self._positions
 
-    def __init__(self, order: Order, user=None, auth=None, notify=True, reissue_invoice=True, allow_blocked_seats=False):
+    def __init__(self, order: Order, user=None, auth=None, notify=True, reissue_invoice=True,
+                 allow_blocked_seats=False, sales_channel=None):
         self.order = order
         self.user = user
         self.auth = auth
@@ -1689,6 +1690,7 @@ class OrderChangeManager:
         self.split_order = None
         self.reissue_invoice = reissue_invoice
         self.allow_blocked_seats = allow_blocked_seats
+        self.sales_channel = sales_channel
         self._committed = False
         self._totaldiff_guesstimate = 0
         self._quotadiff = Counter()
@@ -2236,7 +2238,7 @@ class OrderChangeManager:
                     raise OrderError(self.error_messages['seat_subevent_mismatch'].format(seat=v['seat'].name))
 
     def _check_quotas(self):
-        qa = QuotaAvailability()
+        qa = QuotaAvailability(sales_channel=self.sales_channel)
         qa.queue(*[k for k, v in self._quotadiff.items() if v > 0])
         qa.compute()
         for quota, diff in self._quotadiff.items():

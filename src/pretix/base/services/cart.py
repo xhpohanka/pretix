@@ -226,9 +226,9 @@ error_messages = {
 }
 
 
-def _get_quota_availability(quota_diff, now_dt):
+def _get_quota_availability(quota_diff, now_dt, sales_channel=None):
     quotas_ok = defaultdict(int)
-    qa = QuotaAvailability()
+    qa = QuotaAvailability(sales_channel=sales_channel)
     qa.queue(*[k for k, v in quota_diff.items() if v > 0])
     qa.compute(now_dt=now_dt)
     for quota, count in quota_diff.items():
@@ -1239,7 +1239,9 @@ class CartManager:
                 shared_lock_objects=[self.event]
             )
         vouchers_ok = self._get_voucher_availability()
-        quotas_ok = _get_quota_availability(self._quota_diff, self.real_now_dt)
+        quotas_ok = _get_quota_availability(
+            self._quota_diff, self.real_now_dt, sales_channel=self._sales_channel,
+        )
         err = None
         new_cart_positions = []
         deleted_positions = set()

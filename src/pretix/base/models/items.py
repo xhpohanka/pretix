@@ -2152,15 +2152,20 @@ class Quota(LoggedModel):
         if settings.HAS_REDIS:
             rc = django_redis.get_redis_connection("redis")
             p = rc.pipeline()
-            p.hdel(f'quotas:{self.event_id}:availabilitycache', str(self.pk))
-            p.hdel(f'quotas:{self.event_id}:availabilitycache:nocw', str(self.pk))
-            p.hdel(f'quotas:{self.event_id}:availabilitycache:igcl', str(self.pk))
-            p.hdel(f'quotas:{self.event_id}:availabilitycache:nocw:igcl', str(self.pk))
+            suffixes = ['', ':nocw', ':igcl', ':nocw:igcl']
+            suffixes += [
+                f'{suffix}:sc:{channel.identifier}'
+                for channel in self.event.organizer.sales_channels.all()
+                for suffix in ['', ':nocw', ':igcl', ':nocw:igcl']
+            ]
+            for suffix in suffixes:
+                p.hdel(f'quotas:{self.event_id}:availabilitycache{suffix}', str(self.pk))
             p.execute()
             self.availability(now_dt=now_dt)
 
     def availability(
-            self, now_dt: datetime=None, count_waitinglist=True, _cache=None, allow_cache=False
+            self, now_dt: datetime=None, count_waitinglist=True, _cache=None, allow_cache=False,
+            sales_channel=None,
     ) -> Tuple[int, int]:
         """
         This method is used to determine whether Items or ItemVariations belonging
@@ -2182,10 +2187,14 @@ class Quota(LoggedModel):
 
         if _cache and count_waitinglist is not _cache.get('_count_waitinglist', True):
             _cache.clear()
+        if _cache and sales_channel != _cache.get('_sales_channel'):
+            _cache.clear()
 
         if _cache is not None and self.pk in _cache:
             return _cache[self.pk]
-        qa = QuotaAvailability(count_waitinglist=count_waitinglist, early_out=False)
+        qa = QuotaAvailability(
+            count_waitinglist=count_waitinglist, early_out=False, sales_channel=sales_channel,
+        )
         qa.queue(self)
         qa.compute(now_dt=now_dt, allow_cache=allow_cache)
         res = qa.results[self]
@@ -2193,6 +2202,7 @@ class Quota(LoggedModel):
         if _cache is not None:
             _cache[self.pk] = res
             _cache['_count_waitinglist'] = count_waitinglist
+            _cache['_sales_channel'] = sales_channel
         return res
 
     class QuotaExceededException(Exception):

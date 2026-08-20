@@ -30,8 +30,9 @@ from django.utils.timezone import now
 from django_scopes import scopes_disabled
 from tests.const import SAMPLE_PNG
 
-from pretix.base.models import Question, SeatingPlan
+from pretix.base.models import Quota, Question, SalesChannel, SeatingPlan
 from pretix.base.models.orders import CartPosition
+from pretix.base.signals import quota_availability
 
 
 @pytest.fixture
@@ -878,6 +879,49 @@ def test_cartpos_create_bulk_partial_quota_failure(token_client, organizer, even
         assert CartPosition.objects.count() == 1
         cp1 = CartPosition.objects.get(pk=resp.data['results'][0]['data']['id'])
     assert cp1.price == Decimal('23.00')
+
+
+@pytest.mark.django_db
+def test_cartpos_create_bulk_respects_channel_availability(
+        token_client, organizer, event, item, quota, question):
+    quota.size = 2
+    quota.save()
+    pos = SalesChannel.objects.create(
+        organizer=organizer, identifier='pos', label='POS', type='web',
+    )
+
+    def reserve_one_for_web(sender, quota, result, sales_channel=None, **kwargs):
+        if sales_channel and sales_channel.identifier == 'web':
+            available = max(0, result[1] - 1)
+            return (Quota.AVAILABILITY_OK if available else Quota.AVAILABILITY_GONE, available)
+        return result
+
+    reserve_one_for_web.__module__ = 'pretix.base.services.quotas'
+    quota_availability.connect(reserve_one_for_web)
+    try:
+        web_payload = copy.deepcopy(CARTPOS_CREATE_PAYLOAD)
+        web_payload['item'] = item.pk
+        web_payload['expires'] = (now() + datetime.timedelta(days=1)).isoformat()
+        resp = token_client.post(
+            '/api/v1/organizers/{}/events/{}/cartpositions/bulk_create/'.format(
+                organizer.slug, event.slug
+            ), format='json', data=[web_payload, web_payload]
+        )
+        assert resp.status_code == 200
+        assert resp.data['results'][0]['success']
+        assert not resp.data['results'][1]['success']
+
+        pos_payload = copy.deepcopy(web_payload)
+        pos_payload['sales_channel'] = pos.identifier
+        resp = token_client.post(
+            '/api/v1/organizers/{}/events/{}/cartpositions/bulk_create/'.format(
+                organizer.slug, event.slug
+            ), format='json', data=[pos_payload]
+        )
+        assert resp.status_code == 200
+        assert resp.data['results'][0]['success']
+    finally:
+        quota_availability.disconnect(reserve_one_for_web)
 
 
 @pytest.mark.django_db

@@ -41,7 +41,7 @@ from tests.testdummy.signals import FoobazSalesChannel
 from pretix.base.decimal import round_decimal
 from pretix.base.models import (
     CartPosition, Event, GiftCard, Invoice, InvoiceAddress, Item, Order,
-    OrderPosition, Organizer, SeatingPlan,
+    OrderPosition, Organizer, Quota, SeatingPlan,
 )
 from pretix.base.models.items import SubEventItem
 from pretix.base.models.orders import OrderFee, OrderPayment, OrderRefund
@@ -58,6 +58,7 @@ from pretix.base.services.orders import (
     deny_order, expire_orders, reactivate_order, send_download_reminders,
     send_expiry_warnings,
 )
+from pretix.base.signals import quota_availability
 from pretix.plugins.banktransfer.payment import BankTransfer
 from pretix.testutils.mock import mocker_context
 from pretix.testutils.scope import classscope
@@ -1560,6 +1561,34 @@ class BaseOrderChangeManagerTestCase:
 
 
 class OrderChangeManagerTests(BaseOrderChangeManagerTestCase, TestCase):
+    @classscope(attr='o')
+    def test_quota_check_uses_operation_sales_channel(self):
+        self.quota.size = 3
+        self.quota.save()
+        web = self.o.sales_channels.get(identifier='web')
+
+        def reserve_one_for_web(sender, quota, result, sales_channel=None, **kwargs):
+            if sales_channel == web:
+                available = max(0, result[1] - 1)
+                return (Quota.AVAILABILITY_OK if available else Quota.AVAILABILITY_GONE, available)
+            return result
+
+        reserve_one_for_web.__module__ = 'pretix.base.services.quotas'
+        quota_availability.connect(reserve_one_for_web)
+        try:
+            web_change = OrderChangeManager(self.order, sales_channel=web)
+            web_change.add_position(self.ticket, None, Decimal('23.00'))
+            with self.assertRaises(OrderError):
+                web_change.commit()
+
+            staff_change = OrderChangeManager(self.order)
+            staff_change.add_position(self.ticket, None, Decimal('23.00'))
+            staff_change.commit()
+        finally:
+            quota_availability.disconnect(reserve_one_for_web)
+
+        self.assertEqual(self.order.positions.count(), 3)
+
     @classscope(attr='o')
     def test_multiple_commits_forbidden(self):
         self.ocm.change_price(self.op1, Decimal('10.00'))

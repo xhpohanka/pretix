@@ -19,7 +19,7 @@
 # You should have received a copy of the GNU Affero General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 #
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import List
 
 from django.db import transaction
@@ -119,8 +119,10 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
     def _create(self, serializers: List[CartPositionCreateSerializer], ctx, raise_exception=False):
         voucher_use_diff = Counter()
         quota_diff = Counter()
+        quota_diff_by_channel = defaultdict(Counter)
         seat_diff = Counter()
         results = [{} for pserializer in serializers]
+        default_sales_channel = None
 
         for i, pserializer in enumerate(serializers):
             if not pserializer.is_valid(raise_exception=raise_exception):
@@ -135,6 +137,12 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
                 continue
 
             validated_data = pserializer.validated_data
+            sales_channel = validated_data.get('sales_channel')
+            if sales_channel is None:
+                if default_sales_channel is None:
+                    default_sales_channel = self.request.event.organizer.sales_channels.get(identifier='web')
+                sales_channel = default_sales_channel
+            validated_data['_effective_sales_channel'] = sales_channel
             if not validated_data.get('cart_id'):
                 validated_data['cart_id'] = self._create_default_cart_id
 
@@ -146,9 +154,11 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
             for q in validated_data['_quotas']:
                 quota_diff[q] += 1
+                quota_diff_by_channel[sales_channel][q] += 1
             for sub_data in validated_data.get('addons', []) + validated_data.get('bundled', []):
                 for q in sub_data['_quotas']:
                     quota_diff[q] += 1
+                    quota_diff_by_channel[sales_channel][q] += 1
 
         seats_seen = set()
         now_dt = now()
@@ -173,6 +183,10 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
                 exclude_position_ids=[],
             )
             quotas_ok = _get_quota_availability(quota_diff, now_dt)
+            quotas_ok_by_channel = {
+                channel: _get_quota_availability(diff, now_dt, sales_channel=channel)
+                for channel, diff in quota_diff_by_channel.items()
+            }
 
             for i, pserializer in enumerate(serializers):
                 if results[i]:
@@ -180,6 +194,7 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
                 try:
                     validated_data = pserializer.validated_data
+                    sales_channel = validated_data.pop('_effective_sales_channel')
 
                     if validated_data.get('seat'):
                         # Assumption: Add-ons currently can't have seats
@@ -195,7 +210,7 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
                             quotas_needed[q] += 1
 
                     for q, needed in quotas_needed.items():
-                        if quotas_ok[q] < needed:
+                        if quotas_ok[q] < needed or quotas_ok_by_channel[sales_channel][q] < needed:
                             raise ValidationError(
                                 _('There is not enough quota available on quota "{}" to perform the operation.').format(
                                     q.name
@@ -226,10 +241,14 @@ class CartPositionViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
                     for q, needed in quotas_needed.items():
                         quotas_ok[q] -= needed
+                        quotas_ok_by_channel[sales_channel][q] -= needed
                     if validated_data.get('voucher'):
                         vouchers_ok[validated_data['voucher']] -= 1
 
-                    if any(qa < 0 for qa in quotas_ok.values()):
+                    if any(qa < 0 for qa in quotas_ok.values()) or any(
+                        qa < 0 for channel_quotas in quotas_ok_by_channel.values()
+                        for qa in channel_quotas.values()
+                    ):
                         # Safeguard, should never happen because of conditions above
                         raise ValidationError(error_messages['unavailable'])
 

@@ -65,7 +65,7 @@ class QuotaAvailability:
     """
 
     def __init__(self, count_waitinglist=True, ignore_closed=False, full_results=False, early_out=True,
-                 allow_repeatable_read=False):
+                 allow_repeatable_read=False, sales_channel=None):
         """
         Initialize a new quota availability calculator
 
@@ -99,6 +99,7 @@ class QuotaAvailability:
         self._early_out = early_out
         self._quota_objects = {}
         self._allow_repeatable_read = allow_repeatable_read
+        self.sales_channel = sales_channel
         self.results = {}
         self.count_paid_orders = defaultdict(int)
         self.count_pending_orders = defaultdict(int)
@@ -112,6 +113,8 @@ class QuotaAvailability:
             self._cache_key_suffix += ":nocw"
         if self._ignore_closed:
             self._cache_key_suffix += ":igcl"
+        if self.sales_channel:
+            self._cache_key_suffix += f":sc:{self.sales_channel.identifier}"
 
         self.sizes = {}
 
@@ -163,13 +166,15 @@ class QuotaAvailability:
         self._queue.clear()
 
         self._compute(quotas, now_dt)
+        raw_results = {q: self.results[q] for q in quotas_original}
 
         for q in quotas_original:
-            for recv, resp in quota_availability.send(sender=q.event, quota=q, result=self.results[q],
-                                                      count_waitinglist=self.count_waitinglist):
+            for recv, resp in quota_availability.send(
+                    sender=q.event, quota=q, result=self.results[q],
+                    count_waitinglist=self.count_waitinglist, sales_channel=self.sales_channel):
                 self.results[q] = resp
 
-        self._close(quotas)
+        self._close(quotas, raw_results)
         self._write_cache(quotas, now_dt)
 
     def _write_cache(self, quotas, now_dt):
@@ -216,9 +221,13 @@ class QuotaAvailability:
         # 5 seconds to prevent high peaks, and a 5-second delay in availability is usually
         # tolerable
 
-    def _close(self, quotas):
+    def _close(self, quotas, raw_results):
         for q in quotas:
-            if self.results[q][0] <= Quota.AVAILABILITY_ORDERED and q.close_when_sold_out and not q.closed:
+            # Channel plugins may deliberately expose less inventory than the
+            # quota really has. Only the unmodified result may close the quota
+            # globally, while a genuinely exhausted quota still closes when a
+            # channel-aware sales path is what computed it.
+            if raw_results[q][0] <= Quota.AVAILABILITY_ORDERED and q.close_when_sold_out and not q.closed:
                 q.closed = True
                 q.save(update_fields=['closed'])
                 q.log_action('pretix.event.quota.closed')

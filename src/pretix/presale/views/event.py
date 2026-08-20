@@ -280,7 +280,7 @@ def get_grouped_items(event, *, channel: SalesChannel, subevent=None, voucher=No
                     quotas_to_compute.append(q)
 
     if quotas_to_compute:
-        qa = QuotaAvailability()
+        qa = QuotaAvailability(sales_channel=channel)
         qa.queue(*quotas_to_compute)
         qa.compute()
         quota_cache.update({q.pk: r for q, r in qa.results.items()})

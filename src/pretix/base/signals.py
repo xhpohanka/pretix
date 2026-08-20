@@ -1176,7 +1176,7 @@ a ``subevent`` argument which might be none and you are expected to return a lis
 
 quota_availability = EventPluginSignal()
 """
-Arguments: ``quota``, ``result``, ``count_waitinglist``
+Arguments: ``quota``, ``result``, ``count_waitinglist``, ``sales_channel``
 
 This signal allows you to modify the availability of a quota. You are passed the ``quota`` and an
 ``availability`` result calculated by pretix code or other plugins. ``availability`` is a tuple
@@ -1184,6 +1184,10 @@ with the first entry being one of the ``Quota.AVAILABILITY_*`` constants and the
 the number of available tickets (or ``None`` for unlimited). You are expected to return a value
 of the same type. The parameter ``count_waitinglists`` specifies whether waiting lists should be taken
 into account.
+
+The optional ``sales_channel`` argument contains the channel for which availability
+is being computed. It is ``None`` for channel-independent administrative and
+statistical calculations.
 
 **Warning: Use this signal with great caution, it allows you to screw up the performance of the
 system really bad.** Also, keep in mind that your response is subject to caching and out-of-date
