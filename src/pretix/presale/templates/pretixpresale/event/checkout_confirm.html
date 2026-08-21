@@ -137,7 +137,7 @@
                             <dd>{{ customer.email }}<br>{{ customer.name }}<br>#{{ customer.identifier }}</dd>
                         </dl>
                         {% endif %}
-                        {% if not asked and event.settings.invoice_name_required %}
+                        {% if not asked and event.settings.invoice_name_asked or not asked and event.settings.invoice_name_required %}
                             <dl class="dl-horizontal">
                                 <dt>{% trans "Name" %}</dt>
                                 <dd>{{ addr.name }}</dd>

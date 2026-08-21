@@ -365,7 +365,10 @@ class OrderQuestionsViewMixin(BaseQuestionsViewMixin):
 
     @cached_property
     def invoice_form(self):
-        if not self.address_asked and self.request.event.settings.invoice_name_required:
+        if not self.address_asked and (
+                self.request.event.settings.invoice_name_asked
+                or self.request.event.settings.invoice_name_required
+        ):
             f = self.invoice_name_form_class(
                 data=self.request.POST if self.request.method == "POST" else None,
                 event=self.request.event,

@@ -541,6 +541,16 @@ DEFAULTS = {
             label=_('Do not ask for invoice address if an order is free'),
         )
     },
+    'invoice_name_asked': {
+        'default': 'False',
+        'type': bool,
+        'form_class': forms.BooleanField,
+        'serializer_class': serializers.BooleanField,
+        'write_permission': 'event.settings.invoicing:write',
+        'form_kwargs': dict(
+            label=_("Ask for customer name"),
+        )
+    },
     'invoice_name_required': {
         'default': 'False',
         'type': bool,
@@ -549,6 +559,7 @@ DEFAULTS = {
         'write_permission': 'event.settings.invoicing:write',
         'form_kwargs': dict(
             label=_("Require customer name"),
+            help_text=_("The customer name will also be requested if the option above is disabled."),
         )
     },
     'invoice_attendee_name': {

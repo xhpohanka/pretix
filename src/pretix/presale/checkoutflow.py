@@ -919,7 +919,10 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
                 if 'initial' in v and (v['disabled'] or not self.invoice_address.pk)
             })
 
-        if not self.address_asked and self.request.event.settings.invoice_name_required:
+        if not self.address_asked and (
+                self.request.event.settings.invoice_name_asked
+                or self.request.event.settings.invoice_name_required
+        ):
             f = InvoiceNameForm(data=self.request.POST if self.request.method == "POST" else None,
                                 event=self.request.event,
                                 request=self.request,
@@ -957,7 +960,8 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
     def post(self, request):
         self.request = request
         failed = not self.save() or not self.contact_form.is_valid()
-        if self.address_asked or self.request.event.settings.invoice_name_required:
+        if self.address_asked or self.request.event.settings.invoice_name_asked \
+                or self.request.event.settings.invoice_name_required:
             failed = failed or not self.invoice_form.is_valid()
         if failed:
             messages.error(request,
@@ -977,9 +981,10 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
         if d.get('phone'):
             d['phone'] = str(d['phone'])
         self.cart_session['contact_form_data'] = d
-        if self.address_asked or self.request.event.settings.invoice_name_required:
+        if self.address_asked or self.request.event.settings.invoice_name_asked \
+                or self.request.event.settings.invoice_name_required:
             if not self.address_asked:
-                # Invoice address was there, but is no longer asked for, however, name is still required
+                # Invoice address was there, but is no longer asked for, however, the name is still asked for
                 self.invoice_form.instance.clear(except_name=True)
 
             addr = self.invoice_form.save()
@@ -1145,6 +1150,7 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
 
         ctx['invoice_address_open'] = (
             self.request.event.settings.invoice_address_required or
+            self.request.event.settings.invoice_name_asked or
             self.request.event.settings.invoice_name_required or
             'invoice' in self.request.GET or
             # Checking for self.invoice_address.pk is not enough as when an invoice_address has been added and later edited to be empty, it’s not None.
