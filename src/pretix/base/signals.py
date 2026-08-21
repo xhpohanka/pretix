@@ -753,6 +753,23 @@ created. Whenever any plugin returns ``True``, the order will be valid if pendin
 As with all event-plugin signals, the ``sender`` keyword argument will contain the event.
 """
 
+order_expiry = EventPluginSignal()
+"""
+Arguments: ``order``, ``subevents``, ``payments``, ``now``, ``default``
+
+This signal allows plugins to override the initial expiry of an order. Receivers should
+return an aware datetime or ``None`` to keep the standard payment term. If multiple
+receivers return a datetime, the earliest one is used. If at least one receiver returns
+a value, the standard payment term is replaced rather than treated as an upper bound.
+
+The order has not necessarily been saved yet. ``subevents`` contains the subevents passed
+to :meth:`Order.set_expires`, which normally are the dates included in the order.
+``payments`` contains the payment requests used by the checkout flow, or ``None`` if the
+caller does not have this information.
+
+As with all event-plugin signals, the ``sender`` keyword argument will contain the event.
+"""
+
 validate_cart = EventPluginSignal()
 """
 Arguments: ``positions``, ``sales_channel``

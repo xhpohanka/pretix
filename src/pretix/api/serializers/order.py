@@ -1895,6 +1895,13 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                 state=OrderPayment.PAYMENT_STATE_CREATED
             )
 
+        # A plugin-provided expiry is calculated only once the order and its
+        # sales channel are known, too late for validate_expires(). Do not
+        # create a pending order whose reservation has already elapsed. Free
+        # orders have been promoted to paid immediately above and remain valid.
+        if order.status == Order.STATUS_PENDING and order.expires < now():
+            raise ValidationError({'expires': ['Expiration date must be in the future.']})
+
         order.create_transactions(is_new=True, fees=fees, positions=pos_map.values())
         return order
 

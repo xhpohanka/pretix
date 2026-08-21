@@ -359,6 +359,43 @@ def test_order_create_expires(token_client, organizer, event, item, quota, quest
 
 
 @pytest.mark.django_db
+def test_order_create_rejects_elapsed_plugin_expiry(token_client, organizer, event, item, quota, question):
+    res = copy.deepcopy(ORDER_CREATE_PAYLOAD)
+    res['positions'][0]['item'] = item.pk
+    res['positions'][0]['answers'][0]['question'] = question.pk
+
+    with mock.patch(
+        'pretix.base.models.orders.order_expiry.send',
+        return_value=[(None, now() - datetime.timedelta(minutes=1))],
+    ):
+        resp = token_client.post(
+            '/api/v1/organizers/{}/events/{}/orders/'.format(
+                organizer.slug, event.slug
+            ), format='json', data=res
+        )
+
+    assert resp.status_code == 400
+    assert resp.data == {"expires": ["Expiration date must be in the future."]}
+    assert not Order.objects.exists()
+
+    res['positions'][0]['price'] = '0.00'
+    res['fees'] = []
+    res.pop('payment_provider')
+    with mock.patch(
+        'pretix.base.models.orders.order_expiry.send',
+        return_value=[(None, now() - datetime.timedelta(minutes=1))],
+    ):
+        resp = token_client.post(
+            '/api/v1/organizers/{}/events/{}/orders/'.format(
+                organizer.slug, event.slug
+            ), format='json', data=res
+        )
+
+    assert resp.status_code == 201
+    assert resp.data['status'] == Order.STATUS_PAID
+
+
+@pytest.mark.django_db
 def test_order_create_simulate(token_client, organizer, event, item, quota, question):
     res = copy.deepcopy(ORDER_CREATE_PAYLOAD)
     question.type = Question.TYPE_CHOICE_MULTIPLE

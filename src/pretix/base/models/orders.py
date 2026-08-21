@@ -83,7 +83,7 @@ from pretix.base.models import Customer, User
 from pretix.base.reldate import RelativeDateWrapper
 from pretix.base.settings import PERSON_NAME_SCHEMES, ROUNDING_MODES
 from pretix.base.signals import (
-    allow_ticket_download, order_gracefully_delete,
+    allow_ticket_download, order_expiry, order_gracefully_delete,
     orderposition_seat_is_visible_to_customer,
 )
 from pretix.base.timemachine import time_machine_now
@@ -627,7 +627,7 @@ class Order(LockModel, LoggedModel):
     def touch(self):
         self.save(update_fields=['last_modified'])
 
-    def set_expires(self, now_dt=None, subevents=None):
+    def set_expires(self, now_dt=None, subevents=None, payments=None):
         now_dt = now_dt or now()
         tz = ZoneInfo(self.event.settings.timezone)
         mode = self.event.settings.get('payment_term_mode')
@@ -664,6 +664,20 @@ class Order(LockModel, LoggedModel):
             ), tz)
             if term_last < self.expires:
                 self.expires = term_last
+
+        overrides = [
+            response for receiver, response in order_expiry.send(
+                self.event,
+                order=self,
+                subevents=subevents,
+                payments=payments,
+                now=now_dt,
+                default=self.expires,
+            )
+            if response is not None
+        ]
+        if overrides:
+            self.expires = min(overrides)
 
     @cached_property
     def tax_total(self):

@@ -1072,7 +1072,11 @@ def _create_order(event: Event, *, email: str, positions: List[CartPosition], no
     )
     if customer:
         order.email_known_to_work = customer.is_verified
-    order.set_expires(now_dt, event.subevents.filter(id__in=[p.subevent_id for p in positions]))
+    order.set_expires(
+        now_dt,
+        event.subevents.filter(id__in=[p.subevent_id for p in positions]),
+        payments=payment_requests,
+    )
     order.save()
 
     if address:

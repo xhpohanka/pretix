@@ -179,6 +179,27 @@ def test_expiry_minutes(event):
 
 
 @pytest.mark.django_db
+def test_expiry_plugin_override_replaces_standard_term(event):
+    today = now()
+    override = today + timedelta(days=30)
+    event.settings.set('payment_term_mode', 'minutes')
+    event.settings.set('payment_term_minutes', 30)
+    order = Order(
+        event=event,
+        sales_channel=event.organizer.sales_channels.get(identifier='web'),
+    )
+
+    with mock.patch(
+        'pretix.base.models.orders.order_expiry.send',
+        return_value=[(None, override)],
+    ) as order_expiry_send:
+        order.set_expires(today, [], payments=[])
+
+    assert order.expires == override
+    assert order_expiry_send.call_args.kwargs['payments'] == []
+
+
+@pytest.mark.django_db
 def test_expiry_last(event):
     today = now()
     event.settings.set('payment_term_days', 5)
