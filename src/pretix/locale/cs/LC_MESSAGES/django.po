@@ -35923,7 +35923,10 @@ msgstr "Přístup k zápisu"
 msgid "Kosovo"
 msgstr "Kosovo"
 
-#, fuzzy
+#: pretix_organizer_pages/signals.py:136
+msgid "I have read and agree with the content of the following pages: {plist}"
+msgstr "Přečetl(a) jsem si obsah následujících stránek a souhlasím s ním: {plist}"
+
 #~| msgid "Account information"
 #~ msgid "Account invitation"
 #~ msgstr "Informace o účtu"
