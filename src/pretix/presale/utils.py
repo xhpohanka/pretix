@@ -37,6 +37,7 @@ import warnings
 from importlib import import_module
 from urllib.parse import urljoin
 
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth import (
     BACKEND_SESSION_KEY, SESSION_KEY, get_user_model, load_backend,
@@ -55,6 +56,7 @@ from django_scopes import scope
 
 from pretix.base.middleware import LocaleMiddleware
 from pretix.base.models import Customer, Event, Organizer
+from pretix.base.plugins import PLUGIN_LEVEL_ORGANIZER
 from pretix.base.timemachine import time_machine_now_assigned_from_request
 from pretix.helpers.http import redirect_to_url
 from pretix.multidomain.models import KnownDomain
@@ -64,6 +66,19 @@ from pretix.multidomain.urlreverse import (
 from pretix.presale.signals import process_request, process_response
 
 SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
+
+
+def _plugin_enabled_for_event(request, plugin):
+    """Check a URL plugin requirement against the level at which it is active."""
+    try:
+        app = next(app for app in django_apps.get_app_configs() if app.name == plugin)
+    except StopIteration:
+        # Keep the historical behavior for unknown/core plugin names.
+        return plugin in request.event.get_plugins()
+
+    if getattr(app.PretixPluginMeta, 'level', None) == PLUGIN_LEVEL_ORGANIZER:
+        return plugin in request.organizer.get_plugins()
+    return plugin in request.event.get_plugins()
 
 
 def get_customer(request):
@@ -377,7 +392,7 @@ def _detect_event(request, require_live=True, require_plugin=None):
 
             if require_plugin:
                 is_core = any(require_plugin.startswith(m) for m in settings.CORE_MODULES)
-                if require_plugin not in request.event.get_plugins() and not is_core:
+                if not is_core and not _plugin_enabled_for_event(request, require_plugin):
                     raise Http404(_('This feature is not enabled.'))
 
             for receiver, response in process_request.send(request.event, request=request):

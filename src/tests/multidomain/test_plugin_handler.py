@@ -49,6 +49,19 @@ def test_require_plugin(event, client):
 
 
 @pytest.mark.django_db
+def test_require_organizer_plugin(event, client):
+    event.live = True
+    event.save()
+    event.organizer.plugins = 'tests.testdummyorga'
+    event.organizer.save()
+
+    # Organizer-level plugins must be able to serve their event URL even when
+    # the event itself does not list the plugin.
+    r = client.get('/mrmcd/2015/testorga/', follow=False)
+    assert r.status_code == 200
+
+
+@pytest.mark.django_db
 def test_require_live(event, client):
     event.plugins = 'pretix.plugins.paypal'
     event.live = True
