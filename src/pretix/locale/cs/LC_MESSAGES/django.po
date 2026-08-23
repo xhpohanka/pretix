@@ -34268,7 +34268,7 @@ msgstr "Rezervační období pro tuto akci skončilo."
 #: pretix/presale/views/widget.py
 #, python-format
 msgid "The booking period for this event will start on %(date)s at %(time)s."
-msgstr "Rezervační období pro tuto akci začíná v %(date)s) v %(time)s."
+msgstr "Rezervační období pro tuto akci začíná v %(date)s v %(time)s."
 
 #: pretix/presale/templates/pretixpresale/event/index.html
 #: pretix/presale/templates/pretixpresale/event/seatingplan.html
