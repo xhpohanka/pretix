@@ -462,7 +462,8 @@ class EventOrderFilterForm(OrderFilterForm):
         self.fields['item'].queryset = self.event.items.all()
         self.fields['question'].queryset = self.event.questions.all()
         self.fields['provider'].choices += [(k, v.verbose_name) for k, v
-                                            in self.event.get_payment_providers().items()]
+                                            in self.event.get_payment_providers().items()
+                                            if not v.is_meta]
 
         if self.event.has_subevents:
             self.fields['subevent'].queryset = self.event.subevents.all()

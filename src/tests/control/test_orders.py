@@ -56,6 +56,7 @@ from pretix.base.services.invoices import (
     generate_cancellation, generate_invoice,
 )
 from pretix.base.services.tax import VATIDFinalError, VATIDTemporaryError
+from pretix.control.forms.filter import EventOrderFilterForm
 
 
 @pytest.fixture
@@ -133,6 +134,11 @@ def test_order_list(client, env):
     assert o.code not in response.content.decode()
     response = client.get('/control/event/dummy/dummy/orders/?provider=banktransfer')
     assert o.code in response.content.decode()
+
+    with scopes_disabled():
+        provider_choices = dict(EventOrderFilterForm(event=env[0]).fields['provider'].choices)
+    assert 'stripe' in provider_choices
+    assert 'stripe_settings' not in provider_choices
 
     response = client.get('/control/event/dummy/dummy/orders/?status=o')
     assert o.code not in response.content.decode()
